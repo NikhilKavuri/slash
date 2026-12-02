@@ -296,9 +296,15 @@ async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<S
     const urlLookup = await serperPost("search", cleanInput, 5).catch(() => null);
     const firstOrganic = urlLookup?.organic?.[0];
     if (firstOrganic?.title) {
-      searchQuery = String(firstOrganic.title)
-        .replace(/\s*[-|:]\s*(Buy Online|Online Shopping|Flipkart\.com|Amazon\.in|Myntra|Nykaa|Croma).*$/i, "")
+      const cleanedTitle = String(firstOrganic.title)
+        .replace(/\s*(?:[-|:]|\b)\s*(?:Buy Online|Online Shopping|Online at Best Price|at Best Price|Flipkart\.com|Amazon\.in|Myntra|Nykaa|Croma).*$/i, "")
+        .replace(/\.{3}$/, "")
         .trim();
+      if (cleanedTitle.length > 4 && (!slugGuess || slugGuess === cleanInput || cleanedTitle.length >= slugGuess.length * 0.7)) {
+        searchQuery = cleanedTitle;
+      } else if (slugGuess !== cleanInput) {
+        searchQuery = slugGuess;
+      }
     } else if (slugGuess !== cleanInput) {
       searchQuery = slugGuess;
     }

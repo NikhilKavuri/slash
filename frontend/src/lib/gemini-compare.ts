@@ -14,8 +14,6 @@ const SEARCH_PAGE_PATTERNS = [
   "/s/?q=",
   "google.com/search",
   "google.co.in/search",
-  "google.com/url?",
-  "google.co.in/url?",
   "/result/?q=",
   "/searchb?",
   "/search/result/",
@@ -24,16 +22,16 @@ const SEARCH_PAGE_PATTERNS = [
   "vertexaisearch.cloud.google.com",
 ];
 
-function wrapAffiliateLink(storeName: string, directUrl: string): string {
-  // Affiliate accounts will be wired here later; return direct store URL for now.
-  void storeName;
-  return directUrl;
-}
-
 export function isSearchPageUrl(url: string): boolean {
   if (!url || !url.startsWith("http")) return true;
   const lower = url.toLowerCase();
   return SEARCH_PAGE_PATTERNS.some((p) => lower.includes(p));
+}
+
+function wrapAffiliateLink(storeName: string, directUrl: string): string {
+  // Affiliate accounts will be wired here later; return direct store URL for now.
+  void storeName;
+  return directUrl;
 }
 
 function extractJsonObject(raw: string): Record<string, any> | null {
@@ -47,7 +45,7 @@ function extractJsonObject(raw: string): Record<string, any> | null {
   const first = cleaned.indexOf("{");
   const last = cleaned.lastIndexOf("}");
   if (first !== -1 && last > first) {
-    cleaned = cleaned.slice(first, last + 1);
+    cleaned = cleaned[first] === "{" ? cleaned.slice(first, last + 1) : cleaned;
   }
   try {
     return JSON.parse(cleaned);
@@ -64,7 +62,48 @@ export class GeminiApiError extends Error {
   }
 }
 
-async function callGeminiWithSearch(prompt: string, includeUrlContext: boolean): Promise<{ text: string; groundingUrls: string[] }> {
+function parseINRPrice(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
+  if (typeof raw !== "string") return null;
+  const match = raw.replace(/,/g, "").match(/(\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const val = Number(match[1]);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+async function serperPost(endpoint: "search" | "shopping", q: string, num = 15): Promise<any> {
+  const serperKey = (process.env.SERPER_API_KEY || "").trim();
+  if (!serperKey) return null;
+
+  const res = await fetch(`https://google.serper.dev/${endpoint}`, {
+    method: "POST",
+    headers: {
+      "X-API-KEY": serperKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      q,
+      gl: "in",
+      hl: "en",
+      num,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new GeminiApiError(
+      `Serper ${endpoint} failed (${res.status}): ${errText.slice(0, 150)}`,
+      res.status === 401 || res.status === 403 ? 503 : 502
+    );
+  }
+
+  return res.json();
+}
+
+async function callGemini(
+  prompt: string,
+  options: { useSearchTool: boolean; includeUrlContext: boolean; jsonMode: boolean }
+): Promise<{ text: string }> {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
     throw new GeminiApiError(
@@ -73,23 +112,51 @@ async function callGeminiWithSearch(prompt: string, includeUrlContext: boolean):
     );
   }
 
-  const configuredModel = (process.env.GEMINI_MODEL || "gemini-3-flash-preview").trim();
-  const candidateModels = Array.from(
-    new Set([
-      configuredModel,
-      "gemini-3-flash-preview",
-      "gemini-3.5-flash",
-      "gemini-flash-lite-latest",
-      "gemini-2.5-flash",
-    ])
-  );
+  const configuredModel = (process.env.GEMINI_MODEL || "").trim();
+  const candidateModels = options.useSearchTool
+    ? Array.from(
+        new Set(
+          [
+            configuredModel,
+            "gemini-3-flash-preview",
+            "gemini-3.5-flash",
+            "gemini-flash-lite-latest",
+            "gemini-2.5-flash",
+          ].filter(Boolean)
+        )
+      )
+    : Array.from(
+        new Set(
+          [
+            configuredModel,
+            "gemini-flash-lite-latest",
+            "gemini-2.5-flash",
+          ].filter(Boolean)
+        )
+      );
 
   let lastError: GeminiApiError | null = null;
 
   for (const model of candidateModels) {
-    const tools: any[] = [{ google_search: {} }];
-    if (includeUrlContext && model.includes("2.5")) {
-      tools.push({ url_context: {} });
+    const generationConfig: Record<string, any> = {
+      temperature: 0.1,
+      maxOutputTokens: 8192,
+    };
+    if (options.jsonMode) {
+      generationConfig.responseMimeType = "application/json";
+    }
+
+    const body: Record<string, any> = {
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig,
+    };
+
+    if (options.useSearchTool) {
+      const tools: any[] = [{ google_search: {} }];
+      if (options.includeUrlContext && (model.includes("2.5") || model.includes("3"))) {
+        tools.push({ url_context: {} });
+      }
+      body.tools = tools;
     }
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
@@ -100,26 +167,22 @@ async function callGeminiWithSearch(prompt: string, includeUrlContext: boolean):
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey,
         },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          tools,
-          generationConfig: {
-            temperature: 0.1,
-            maxOutputTokens: 8192,
-          },
-        }),
+        body: JSON.stringify(body),
       });
 
       if (res.status === 429) {
         lastError = new GeminiApiError(
-          `Gemini API quota/rate limit reached (429 on ${model}). Please check your Google AI Studio quota or billing.`,
+          `Gemini API quota/rate limit reached (429 on ${model}). Add SERPER_API_KEY in Vercel to use the free Gemini tier without Google Search grounding.`,
           429
         );
         continue;
       }
       if (res.status === 404 || res.status === 400) {
         const errBody = await res.text().catch(() => "");
-        lastError = new GeminiApiError(`Model ${model} rejected request (${res.status}): ${errBody.slice(0, 180)}`, res.status);
+        lastError = new GeminiApiError(
+          `Model ${model} rejected request (${res.status}): ${errBody.slice(0, 180)}`,
+          res.status
+        );
         continue;
       }
       if (res.status === 401 || res.status === 403) {
@@ -138,12 +201,7 @@ async function callGeminiWithSearch(prompt: string, includeUrlContext: boolean):
         .map((p: any) => p.text)
         .join("");
 
-      const chunks = candidate?.groundingMetadata?.groundingChunks || [];
-      const groundingUrls: string[] = chunks
-        .map((c: any) => c?.web?.uri)
-        .filter((u: any) => typeof u === "string" && u.startsWith("http"));
-
-      return { text, groundingUrls };
+      return { text };
     } catch (err: any) {
       if (err instanceof GeminiApiError) {
         lastError = err;
@@ -181,13 +239,150 @@ function detectSourceStoreFromUrl(url: string): string | undefined {
   }
 }
 
+function extractReadableQueryFromUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const parts = u.pathname
+      .split("/")
+      .filter((s) => s && s.length > 3 && !/^(p|dp|gp|product|itm[a-z0-9]+|b0[a-z0-9]{8})$/i.test(s));
+    if (parts.length > 0) {
+      const slug = parts[0].replace(/[-_]+/g, " ").trim();
+      if (slug.length > 3) return slug;
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<string> {
+  let searchQuery = cleanInput;
+
+  // If user pasted a URL, first resolve its exact product title via Serper or URL slug
+  if (isUrl) {
+    const slugGuess = extractReadableQueryFromUrl(cleanInput);
+    const urlLookup = await serperPost("search", cleanInput, 5).catch(() => null);
+    const firstOrganic = urlLookup?.organic?.[0];
+    if (firstOrganic?.title) {
+      searchQuery = String(firstOrganic.title)
+        .replace(/\s*[-|:]\s*(Buy Online|Online Shopping|Flipkart\.com|Amazon\.in|Myntra|Nykaa|Croma).*$/i, "")
+        .trim();
+    } else if (slugGuess !== cleanInput) {
+      searchQuery = slugGuess;
+    }
+  }
+
+  const [shoppingRes, organicRes] = await Promise.all([
+    serperPost("shopping", searchQuery, 20).catch(() => null),
+    serperPost("search", `${searchQuery} price India buy online`, 10).catch(() => null),
+  ]);
+
+  const shoppingItems = (shoppingRes?.shopping || []).slice(0, 15).map((item: any) => ({
+    type: "shopping",
+    title: item.title,
+    store: item.source,
+    price_inr: parseINRPrice(item.price),
+    raw_price: item.price,
+    url: item.link,
+    image_url: item.imageUrl,
+    rating: item.rating,
+    review_count: item.ratingCount,
+    delivery: item.delivery,
+  }));
+
+  const organicItems = (organicRes?.organic || []).slice(0, 10).map((item: any) => ({
+    type: "organic",
+    title: item.title,
+    url: item.link,
+    snippet: item.snippet,
+    price_inr: parseINRPrice(item.price || item.snippet),
+    rating: item.rating,
+    review_count: item.ratingCount,
+  }));
+
+  return JSON.stringify(
+    {
+      resolved_search_query: searchQuery,
+      shopping_results: shoppingItems,
+      organic_results: organicItems,
+    },
+    null,
+    2
+  );
+}
+
 export async function runGeminiProductComparison(queryOrUrl: string): Promise<CompareResult> {
   const start = Date.now();
   const cleanInput = queryOrUrl.trim();
   const isUrl = /^https?:\/\//i.test(cleanInput);
   const sourceStore = isUrl ? detectSourceStoreFromUrl(cleanInput) : undefined;
+  const hasSerper = Boolean((process.env.SERPER_API_KEY || "").trim());
 
-  const prompt = `You are Slash, an Indian e-commerce product intelligence engine with LIVE Google Search access.
+  let prompt = "";
+  let useSearchTool = true;
+  let jsonMode = false;
+
+  if (hasSerper) {
+    const serperContext = await buildSerperContext(cleanInput, isUrl);
+    useSearchTool = false;
+    jsonMode = true;
+
+    prompt = `You are Slash, an Indian e-commerce product intelligence engine.
+
+USER INPUT:
+${cleanInput}
+
+LIVE GOOGLE SHOPPING & SEARCH RESULTS (from Serper.dev India):
+${serperContext}
+
+TASK:
+1. Identify the EXACT product from the user's input and the live search results above.
+2. Select ONLY exact matching SKU listings from the live results above (match exact model, generation, storage capacity, color/size if specified).
+3. REJECT accessories (cases, covers, cables, tempered glass, straps) and wrong variants/models.
+4. Use ONLY prices (in INR) and URLs that actually appear in the live results above (or the user's pasted URL if matching the source store). NEVER invent prices or URLs.
+5. Prefer direct store product URLs (amazon.in, flipkart.com, croma.com, reliancedigital.in, tatacliq.com, vijaysales.com, myntra.com, ajio.com, nykaa.com, tirabeauty.com, newme.asia, apple.com) over Google Shopping redirect links when both exist for the same store, and NEVER include /search, /s?k=, or google.com/search URLs.
+6. Pick the cleanest product photo URL from the shopping_results image_url fields (never a logo).
+7. Synthesize an honest "review_lens" summary based on the product & snippets.
+
+Respond with ONLY valid JSON matching this schema:
+{
+  "is_found": true,
+  "not_found_reason": null,
+  "product": {
+    "brand": "Apple",
+    "product_name": "Apple iPhone 17 Pro Max (Cosmic Orange, 256 GB)",
+    "variant": "256 GB · Cosmic Orange",
+    "category": "Electronics & Gadgets",
+    "normalized_title": "Apple iPhone 17 Pro Max (Cosmic Orange, 256 GB)",
+    "search_query": "Apple iPhone 17 Pro Max 256GB Cosmic Orange",
+    "thumbnail_url": "https://..."
+  },
+  "offers": [
+    {
+      "store_name": "Flipkart",
+      "seller_name": "Flipkart Official Verified Retailer",
+      "price": 145900,
+      "mrp": 159900,
+      "in_stock": true,
+      "rating": 4.7,
+      "review_count": 1240,
+      "store_url": "https://www.flipkart.com/...",
+      "delivery_badge": "Standard Delivery",
+      "delivery_type": "standard",
+      "image_url": "https://..."
+    }
+  ],
+  "review_lens": {
+    "overall_rating": 4.6,
+    "total_reviews_count": 1500,
+    "verdict": "Short 2-sentence verdict.",
+    "pros": ["Pro 1", "Pro 2", "Pro 3"],
+    "cons": ["Con 1", "Con 2"],
+    "authenticity_confidence": "High — Official & Authorized Retailers"
+  }
+}`;
+  } else {
+    prompt = `You are Slash, an Indian e-commerce product intelligence engine with LIVE Google Search access.
 
 USER INPUT:
 ${cleanInput}
@@ -236,8 +431,13 @@ Respond with ONLY valid JSON matching this exact schema (no markdown commentary 
     "authenticity_confidence": "High — Official & Authorized Retailers"
   }
 }`;
+  }
 
-  const { text } = await callGeminiWithSearch(prompt, isUrl);
+  const { text } = await callGemini(prompt, {
+    useSearchTool,
+    includeUrlContext: isUrl && useSearchTool,
+    jsonMode,
+  });
   const parsed = extractJsonObject(text);
 
   if (!parsed || parsed.is_found === false || !parsed.product?.normalized_title) {
@@ -289,7 +489,6 @@ Respond with ONLY valid JSON matching this exact schema (no markdown commentary 
     const price = Number(item.price);
     let storeUrl = typeof item.store_url === "string" ? item.store_url.trim() : "";
 
-    // If this offer is from the user's pasted source store, prefer their exact URL
     if (
       isUrl &&
       sourceStore &&
@@ -305,8 +504,11 @@ Respond with ONLY valid JSON matching this exact schema (no markdown commentary 
     const mrpRaw = Number(item.mrp);
     const mrp = Number.isFinite(mrpRaw) && mrpRaw > price ? mrpRaw : Math.round(price * 1.15);
     const discountPct = mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
-    const deliveryType =
-      item.delivery_type === "instant" ? "instant" : "standard";
+    const deliveryType = item.delivery_type === "instant" ? "instant" : "standard";
+    const offerImage =
+      typeof item.image_url === "string" && item.image_url.startsWith("http")
+        ? item.image_url
+        : product.thumbnail_url;
 
     offers.push({
       store_name: String(item.store_name || "Store"),
@@ -320,7 +522,9 @@ Respond with ONLY valid JSON matching this exact schema (no markdown commentary 
       review_count: Number.isFinite(Number(item.review_count)) ? Number(item.review_count) : 500,
       store_url: storeUrl,
       affiliate_url: wrapAffiliateLink(String(item.store_name || "Store"), storeUrl),
-      delivery_badge: String(item.delivery_badge || (deliveryType === "instant" ? "Instant Delivery" : "Standard Delivery")),
+      delivery_badge: String(
+        item.delivery_badge || (deliveryType === "instant" ? "Instant Delivery" : "Standard Delivery")
+      ),
       delivery_type: deliveryType,
       coupon_discount: 0,
       final_price: price,
@@ -330,7 +534,7 @@ Respond with ONLY valid JSON matching this exact schema (no markdown commentary 
       savings_vs_mrp: Math.max(0, mrp - price),
       is_scam_flagged: false,
       authenticity_score: 98,
-      image_url: product.thumbnail_url,
+      image_url: offerImage,
     });
   }
 

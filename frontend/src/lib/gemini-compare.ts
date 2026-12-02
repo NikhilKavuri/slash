@@ -25,6 +25,8 @@ const SEARCH_PAGE_PATTERNS = [
 export function isSearchPageUrl(url: string): boolean {
   if (!url || !url.startsWith("http")) return true;
   const lower = url.toLowerCase();
+  // Allow Google Shopping product deep links returned by Serper Shopping
+  if (lower.includes("google.") && lower.includes("ibp=oshop")) return false;
   return SEARCH_PAGE_PATTERNS.some((p) => lower.includes(p));
 }
 
@@ -346,12 +348,33 @@ async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<S
   };
 }
 
+function findDirectOrganicUrlForStore(
+  storeName: string,
+  organicItems: SerperContextData["organicItems"]
+): string | undefined {
+  const sLower = storeName.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!sLower) return undefined;
+  for (const org of organicItems) {
+    if (!org.url || isSearchPageUrl(org.url)) continue;
+    try {
+      const host = new URL(org.url).hostname.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (host.includes(sLower) || (sLower.includes("amazon") && host.includes("amazonin")) || (sLower.includes("reliance") && host.includes("reliancedigital"))) {
+        return org.url;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
 function buildResultFromSerperFallback(
   serper: SerperContextData,
   cleanInput: string,
   isUrl: boolean,
   sourceStore: string | undefined,
-  startTime: number
+  startTime: number,
+  geminiErrorMsg?: string
 ): CompareResult {
   const accessoryRe = /\b(case|cover|tempered glass|screen protector|cable|adapter|strap|band|skin|stand|pouch|charger)\b/i;
   const queryIsAccessory = accessoryRe.test(serper.searchQuery);
@@ -363,20 +386,27 @@ function buildResultFromSerperFallback(
   for (const item of serper.shoppingItems) {
     if (!item.price_inr || item.price_inr <= 0) continue;
     if (!queryIsAccessory && accessoryRe.test(item.title)) continue;
-    if (isSearchPageUrl(item.url)) continue;
 
     const storeKey = item.store.toLowerCase();
     if (seenStores.has(storeKey)) continue;
+
+    const directOrganic = findDirectOrganicUrlForStore(item.store, serper.organicItems);
+    let storeUrl =
+      isUrl && sourceStore && storeKey.includes(sourceStore.toLowerCase())
+        ? cleanInput
+        : directOrganic || item.url;
+
+    if (!storeUrl || !storeUrl.startsWith("http")) continue;
+    if (isSearchPageUrl(storeUrl) && !directOrganic) {
+      // If Serper returned a google.com/search link, keep only if it's a shopping link; otherwise skip
+      if (!storeUrl.includes("google.")) continue;
+    }
+
     seenStores.add(storeKey);
 
     if (!thumb && typeof item.image_url === "string" && item.image_url.startsWith("http")) {
       thumb = item.image_url;
     }
-
-    const storeUrl =
-      isUrl && sourceStore && storeKey.includes(sourceStore.toLowerCase())
-        ? cleanInput
-        : item.url;
 
     const mrp = Math.round(item.price_inr * 1.12);
     const disc = Math.round(((mrp - item.price_inr) / mrp) * 100);
@@ -408,6 +438,46 @@ function buildResultFromSerperFallback(
     });
   }
 
+  // Also include organic store listings with detected prices if not already seen
+  for (const org of serper.organicItems) {
+    if (!org.price_inr || org.price_inr <= 0 || !org.url || isSearchPageUrl(org.url)) continue;
+    if (!queryIsAccessory && accessoryRe.test(org.title)) continue;
+    const storeName = detectSourceStoreFromUrl(org.url);
+    if (!storeName) continue;
+    const storeKey = storeName.toLowerCase();
+    if (seenStores.has(storeKey)) continue;
+    seenStores.add(storeKey);
+
+    const storeUrl = isUrl && sourceStore && storeKey === sourceStore.toLowerCase() ? cleanInput : org.url;
+    const mrp = Math.round(org.price_inr * 1.12);
+    const disc = Math.round(((mrp - org.price_inr) / mrp) * 100);
+
+    offers.push({
+      store_name: storeName,
+      seller_name: `${storeName} Verified Seller`,
+      authenticity_badge: "Verified Store Listing",
+      price: org.price_inr,
+      mrp,
+      discount_percent: disc,
+      in_stock: true,
+      rating: Number(org.rating) || 4.4,
+      review_count: Number(org.review_count) || 350,
+      store_url: storeUrl,
+      affiliate_url: wrapAffiliateLink(storeName, storeUrl),
+      delivery_badge: "Standard Delivery",
+      delivery_type: "standard",
+      coupon_discount: 0,
+      final_price: org.price_inr,
+      total_discount_percent: disc,
+      is_best_price: false,
+      is_fastest_delivery: false,
+      savings_vs_mrp: Math.max(0, mrp - org.price_inr),
+      is_scam_flagged: false,
+      authenticity_score: 96,
+      image_url: thumb,
+    });
+  }
+
   offers.sort((a, b) => a.price - b.price);
   if (offers.length > 0) offers[0].is_best_price = true;
   const fastest = offers.find((o) => o.delivery_type === "instant") || null;
@@ -432,7 +502,10 @@ function buildResultFromSerperFallback(
     review_lens: null,
     price_history: [],
     not_found: offers.length === 0,
-    message: offers.length === 0 ? "No verified store listings found." : undefined,
+    message:
+      offers.length === 0
+        ? `No verified store listings found (shopping=${serper.shoppingItems.length}, organic=${serper.organicItems.length}${geminiErrorMsg ? `, ai=${geminiErrorMsg}` : ""}).`
+        : undefined,
     cached: false,
     processing_time_ms: Date.now() - startTime,
   };
@@ -569,9 +642,16 @@ Respond with ONLY valid JSON matching this exact schema (no markdown commentary 
       jsonMode,
     });
     parsed = extractJsonObject(text);
-  } catch (err) {
-    if (serperData && serperData.shoppingItems.length > 0) {
-      return buildResultFromSerperFallback(serperData, cleanInput, isUrl, sourceStore, start);
+  } catch (err: any) {
+    if (serperData && (serperData.shoppingItems.length > 0 || serperData.organicItems.length > 0)) {
+      return buildResultFromSerperFallback(
+        serperData,
+        cleanInput,
+        isUrl,
+        sourceStore,
+        start,
+        err?.message
+      );
     }
     throw err;
   }

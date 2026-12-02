@@ -73,6 +73,14 @@ function parseINRPrice(raw: unknown): number | null {
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
+function parsePriceFromSnippet(raw: unknown): number | null {
+  if (typeof raw !== "string") return null;
+  const match = raw.replace(/,/g, "").match(/(?:₹|Rs\.?|INR)\s*(\d+(?:\.\d+)?)/i);
+  if (!match) return null;
+  const val = Number(match[1]);
+  return Number.isFinite(val) && val >= 50 ? val : null;
+}
+
 async function serperPost(endpoint: "search" | "shopping", q: string, num = 15): Promise<any> {
   const serperKey = (process.env.SERPER_API_KEY || "").trim();
   if (!serperKey) return null;
@@ -297,7 +305,7 @@ async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<S
     const firstOrganic = urlLookup?.organic?.[0];
     if (firstOrganic?.title) {
       const cleanedTitle = String(firstOrganic.title)
-        .replace(/\s*(?:[-|:]|\b)\s*(?:Buy Online|Online Shopping|Online at Best Price|at Best Price|Flipkart\.com|Amazon\.in|Myntra|Nykaa|Croma).*$/i, "")
+        .replace(/\s*(?:[-|:]|\b)\s*(?:Buy Online|Online Shopping|Online at Best.*|at Best Price.*|Flipkart\.com.*|Amazon\.in.*|Myntra.*|Nykaa.*|Croma.*)$/i, "")
         .replace(/\.{3}$/, "")
         .trim();
       if (cleanedTitle.length > 4 && (!slugGuess || slugGuess === cleanInput || cleanedTitle.length >= slugGuess.length * 0.7)) {
@@ -333,7 +341,7 @@ async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<S
     title: String(item.title || ""),
     url: String(item.link || ""),
     snippet: item.snippet,
-    price_inr: parseINRPrice(item.price || item.snippet),
+    price_inr: parseINRPrice(item.price) ?? parsePriceFromSnippet(item.snippet),
     rating: item.rating,
     review_count: item.ratingCount,
   }));

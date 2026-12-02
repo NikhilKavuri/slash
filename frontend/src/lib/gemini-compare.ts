@@ -20,6 +20,10 @@ const SEARCH_PAGE_PATTERNS = [
   "/search?q=",
   "/search?searchterm=",
   "vertexaisearch.cloud.google.com",
+  "/unboxed/",
+  "/blog/",
+  "/news/",
+  "/article/",
 ];
 
 export function isSearchPageUrl(url: string): boolean {
@@ -341,7 +345,7 @@ async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<S
     title: String(item.title || ""),
     url: String(item.link || ""),
     snippet: item.snippet,
-    price_inr: parseINRPrice(item.price) ?? parsePriceFromSnippet(item.snippet),
+    price_inr: parsePriceFromSnippet(item.price) ?? parsePriceFromSnippet(item.snippet),
     rating: item.rating,
     review_count: item.ratingCount,
   }));
@@ -392,13 +396,15 @@ function buildResultFromSerperFallback(
 ): CompareResult {
   const accessoryRe = /\b(case|cover|tempered glass|screen protector|cable|adapter|strap|band|skin|stand|pouch|charger)\b/i;
   const queryIsAccessory = accessoryRe.test(serper.searchQuery);
+  const isHighTicketTech = /\b(iphone|macbook|ipad|laptop|television|smart tv|playstation|ps5)\b/i.test(serper.searchQuery);
+  const minValidPrice = isHighTicketTech && !queryIsAccessory ? 10000 : 100;
 
   const seenStores = new Set<string>();
   const offers: StoreOffer[] = [];
   let thumb: string | undefined;
 
   for (const item of serper.shoppingItems) {
-    if (!item.price_inr || item.price_inr <= 0) continue;
+    if (!item.price_inr || item.price_inr < minValidPrice) continue;
     if (!queryIsAccessory && accessoryRe.test(item.title)) continue;
 
     const storeKey = item.store.toLowerCase();
@@ -454,7 +460,7 @@ function buildResultFromSerperFallback(
 
   // Also include organic store listings with detected prices if not already seen
   for (const org of serper.organicItems) {
-    if (!org.price_inr || org.price_inr <= 0 || !org.url || isSearchPageUrl(org.url)) continue;
+    if (!org.price_inr || org.price_inr < minValidPrice || !org.url || isSearchPageUrl(org.url)) continue;
     if (!queryIsAccessory && accessoryRe.test(org.title)) continue;
     const storeName = detectSourceStoreFromUrl(org.url);
     if (!storeName) continue;

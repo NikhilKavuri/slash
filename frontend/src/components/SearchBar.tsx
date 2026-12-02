@@ -52,7 +52,7 @@ export function SearchBar({ onSearch, isLoading }: SearchBarProps) {
           value={inputVal}
           onChange={(e) => setInputVal(e.target.value)}
           placeholder="Paste product link (Amazon, Nykaa, Tira, Blinkit) or search..."
-          className="w-full min-w-0 bg-transparent text-zinc-900 placeholder:text-zinc-400 text-xs sm:text-sm md:text-base font-normal focus:outline-none"
+          className="w-full min-w-0 bg-transparent text-zinc-900 placeholder:text-zinc-400 text-[16px] font-normal focus:outline-none"
           disabled={isLoading}
         />
 

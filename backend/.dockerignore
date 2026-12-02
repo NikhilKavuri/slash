@@ -1,0 +1,10 @@
+.env
+.env.*
+*.db
+*.sqlite*
+venv
+.venv
+__pycache__
+*.pyc
+test_*.py
+live-*.json

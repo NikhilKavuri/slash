@@ -28,5 +28,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 *.log
+live-*.json
+*.tsbuildinfo
 .DS_Store
 Thumbs.db

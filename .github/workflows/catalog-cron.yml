@@ -1,9 +1,7 @@
-name: 1-Hour Catalog Price Refresh Cron
+name: Manual Backend Health Check
 
 on:
-  schedule:
-    # Run once every hour at minute 0
-    - cron: '0 * * * *'
+  # Automatic catalog writes are disabled until evidence-backed history exists.
   workflow_dispatch: # Allows manual trigger from GitHub Actions tab
 
 jobs:
@@ -13,7 +11,7 @@ jobs:
       - name: Trigger Catalog Refresh on Slash Vercel Backend
         run: |
           echo "Pinging Slash backend catalog refresh endpoint..."
-          curl -f -X GET "https://slash-backend-seven.vercel.app/api/v1/cron/refresh-catalog" \
+          curl -f -X GET "https://slash-backend-jl9j.onrender.com/api/v1/health" \
             -H "User-Agent: Slash-GitHub-Cron/1.0" \
             --retry 3 \
             --retry-delay 5

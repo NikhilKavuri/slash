@@ -10,19 +10,13 @@ services:
     envVars:
       - key: APP_NAME
         value: Slash India
-      - key: DEBUG
-        value: "false"
       - key: FRONTEND_URL
         value: https://slash-xi.vercel.app
       - key: GEMINI_API_KEY
         sync: false
-      - key: DATABASE_URL
-        sync: false
-      - key: REDIS_URL
-        sync: false
       - key: AMAZON_AFFILIATE_TAG
-        value: slashdeals-21
-      - key: CUELINKS_PUB_ID
         sync: false
-      - key: EARNKARO_API_KEY
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
+      - key: AFFILIATE_LINKS
         sync: false

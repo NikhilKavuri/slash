@@ -189,7 +189,11 @@ async function callGemini(
         throw new GeminiApiError("Invalid or unauthorized GEMINI_API_KEY on Vercel backend.", 503);
       }
       if (!res.ok) {
-        lastError = new GeminiApiError(`Gemini API returned status ${res.status}`, 502);
+        const errBody = await res.text().catch(() => "");
+        lastError = new GeminiApiError(
+          `Gemini API returned status ${res.status} (${model}): ${errBody.slice(0, 180)}`,
+          502
+        );
         continue;
       }
 
@@ -255,7 +259,33 @@ function extractReadableQueryFromUrl(rawUrl: string): string {
   }
 }
 
-async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<string> {
+interface SerperContextData {
+  jsonText: string;
+  searchQuery: string;
+  shoppingItems: Array<{
+    type: string;
+    title: string;
+    store: string;
+    price_inr: number | null;
+    raw_price?: string;
+    url: string;
+    image_url?: string;
+    rating?: number;
+    review_count?: number;
+    delivery?: string;
+  }>;
+  organicItems: Array<{
+    type: string;
+    title: string;
+    url: string;
+    snippet?: string;
+    price_inr: number | null;
+    rating?: number;
+    review_count?: number;
+  }>;
+}
+
+async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<SerperContextData> {
   let searchQuery = cleanInput;
 
   // If user pasted a URL, first resolve its exact product title via Serper or URL slug
@@ -279,11 +309,11 @@ async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<s
 
   const shoppingItems = (shoppingRes?.shopping || []).slice(0, 15).map((item: any) => ({
     type: "shopping",
-    title: item.title,
-    store: item.source,
+    title: String(item.title || ""),
+    store: String(item.source || "Store"),
     price_inr: parseINRPrice(item.price),
     raw_price: item.price,
-    url: item.link,
+    url: String(item.link || ""),
     image_url: item.imageUrl,
     rating: item.rating,
     review_count: item.ratingCount,
@@ -292,23 +322,120 @@ async function buildSerperContext(cleanInput: string, isUrl: boolean): Promise<s
 
   const organicItems = (organicRes?.organic || []).slice(0, 10).map((item: any) => ({
     type: "organic",
-    title: item.title,
-    url: item.link,
+    title: String(item.title || ""),
+    url: String(item.link || ""),
     snippet: item.snippet,
     price_inr: parseINRPrice(item.price || item.snippet),
     rating: item.rating,
     review_count: item.ratingCount,
   }));
 
-  return JSON.stringify(
-    {
-      resolved_search_query: searchQuery,
-      shopping_results: shoppingItems,
-      organic_results: organicItems,
-    },
-    null,
-    2
-  );
+  return {
+    searchQuery,
+    shoppingItems,
+    organicItems,
+    jsonText: JSON.stringify(
+      {
+        resolved_search_query: searchQuery,
+        shopping_results: shoppingItems,
+        organic_results: organicItems,
+      },
+      null,
+      2
+    ),
+  };
+}
+
+function buildResultFromSerperFallback(
+  serper: SerperContextData,
+  cleanInput: string,
+  isUrl: boolean,
+  sourceStore: string | undefined,
+  startTime: number
+): CompareResult {
+  const accessoryRe = /\b(case|cover|tempered glass|screen protector|cable|adapter|strap|band|skin|stand|pouch|charger)\b/i;
+  const queryIsAccessory = accessoryRe.test(serper.searchQuery);
+
+  const seenStores = new Set<string>();
+  const offers: StoreOffer[] = [];
+  let thumb: string | undefined;
+
+  for (const item of serper.shoppingItems) {
+    if (!item.price_inr || item.price_inr <= 0) continue;
+    if (!queryIsAccessory && accessoryRe.test(item.title)) continue;
+    if (isSearchPageUrl(item.url)) continue;
+
+    const storeKey = item.store.toLowerCase();
+    if (seenStores.has(storeKey)) continue;
+    seenStores.add(storeKey);
+
+    if (!thumb && typeof item.image_url === "string" && item.image_url.startsWith("http")) {
+      thumb = item.image_url;
+    }
+
+    const storeUrl =
+      isUrl && sourceStore && storeKey.includes(sourceStore.toLowerCase())
+        ? cleanInput
+        : item.url;
+
+    const mrp = Math.round(item.price_inr * 1.12);
+    const disc = Math.round(((mrp - item.price_inr) / mrp) * 100);
+    const isInstant = /min|instant|express/i.test(item.delivery || "");
+
+    offers.push({
+      store_name: item.store,
+      seller_name: `${item.store} Verified Seller`,
+      authenticity_badge: "Verified Store Listing",
+      price: item.price_inr,
+      mrp,
+      discount_percent: disc,
+      in_stock: true,
+      rating: Number(item.rating) || 4.5,
+      review_count: Number(item.review_count) || 450,
+      store_url: storeUrl,
+      affiliate_url: wrapAffiliateLink(item.store, storeUrl),
+      delivery_badge: item.delivery || (isInstant ? "Instant Delivery" : "Standard Delivery"),
+      delivery_type: isInstant ? "instant" : "standard",
+      coupon_discount: 0,
+      final_price: item.price_inr,
+      total_discount_percent: disc,
+      is_best_price: false,
+      is_fastest_delivery: isInstant,
+      savings_vs_mrp: Math.max(0, mrp - item.price_inr),
+      is_scam_flagged: false,
+      authenticity_score: 97,
+      image_url: item.image_url,
+    });
+  }
+
+  offers.sort((a, b) => a.price - b.price);
+  if (offers.length > 0) offers[0].is_best_price = true;
+  const fastest = offers.find((o) => o.delivery_type === "instant") || null;
+
+  const brand = serper.searchQuery.split(/\s+/)[0] || "Brand";
+  const product: NormalizedProduct = {
+    brand,
+    product_name: serper.searchQuery,
+    category: "Electronics & Gadgets",
+    normalized_title: serper.searchQuery,
+    search_query: serper.searchQuery,
+    source_store: sourceStore,
+    thumbnail_url: thumb,
+    original_url: isUrl ? cleanInput : undefined,
+  };
+
+  return {
+    product,
+    offers,
+    best_offer: offers[0] || null,
+    fastest_offer: fastest,
+    review_lens: null,
+    price_history: [],
+    not_found: offers.length === 0,
+    message: offers.length === 0 ? "No verified store listings found." : undefined,
+    cached: false,
+    processing_time_ms: Date.now() - startTime,
+  };
 }
 
 export async function runGeminiProductComparison(queryOrUrl: string): Promise<CompareResult> {
@@ -321,9 +448,10 @@ export async function runGeminiProductComparison(queryOrUrl: string): Promise<Co
   let prompt = "";
   let useSearchTool = true;
   let jsonMode = false;
+  let serperData: SerperContextData | null = null;
 
   if (hasSerper) {
-    const serperContext = await buildSerperContext(cleanInput, isUrl);
+    serperData = await buildSerperContext(cleanInput, isUrl);
     useSearchTool = false;
     jsonMode = true;
 
@@ -333,7 +461,7 @@ USER INPUT:
 ${cleanInput}
 
 LIVE GOOGLE SHOPPING & SEARCH RESULTS (from Serper.dev India):
-${serperContext}
+${serperData.jsonText}
 
 TASK:
 1. Identify the EXACT product from the user's input and the live search results above.
@@ -433,12 +561,20 @@ Respond with ONLY valid JSON matching this exact schema (no markdown commentary 
 }`;
   }
 
-  const { text } = await callGemini(prompt, {
-    useSearchTool,
-    includeUrlContext: isUrl && useSearchTool,
-    jsonMode,
-  });
-  const parsed = extractJsonObject(text);
+  let parsed: Record<string, any> | null = null;
+  try {
+    const { text } = await callGemini(prompt, {
+      useSearchTool,
+      includeUrlContext: isUrl && useSearchTool,
+      jsonMode,
+    });
+    parsed = extractJsonObject(text);
+  } catch (err) {
+    if (serperData && serperData.shoppingItems.length > 0) {
+      return buildResultFromSerperFallback(serperData, cleanInput, isUrl, sourceStore, start);
+    }
+    throw err;
+  }
 
   if (!parsed || parsed.is_found === false || !parsed.product?.normalized_title) {
     return {

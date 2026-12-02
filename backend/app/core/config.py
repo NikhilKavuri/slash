@@ -1,21 +1,29 @@
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
-
+import os
+from pydantic_settings import BaseSettings
+from typing import Optional
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-    APP_NAME: str = "Slash"
+    APP_NAME: str = "PriceLens India"
+    DEBUG: bool = True
     PORT: int = 8000
     FRONTEND_URL: str = "http://localhost:3000"
-    GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3.1-flash-lite"
-    RESEARCH_TIMEOUT_SECONDS: int = Field(default=100, ge=10, le=180)
-    MAX_CONCURRENT_RESEARCH: int = Field(default=3, ge=1, le=20)
-    RESEARCH_PER_MINUTE: int = Field(default=10, ge=1, le=100)
-    CACHE_TTL_SECONDS: int = Field(default=300, ge=0, le=900)
-    AMAZON_AFFILIATE_TAG: str = ""
-    # Exact merchant hostname -> approved deep-link template containing {url}.
-    AFFILIATE_LINKS: dict[str, str] = Field(default_factory=dict)
 
+    # AI Configuration (Google Gemini)
+    GEMINI_API_KEY: Optional[str] = os.getenv("GEMINI_API_KEY", "")
+
+    # Redis Configuration
+    REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+
+    # Database Configuration
+    DATABASE_URL: Optional[str] = os.getenv("DATABASE_URL", None)
+
+    # Affiliate Routing
+    AMAZON_AFFILIATE_TAG: str = os.getenv("AMAZON_AFFILIATE_TAG", "pricelens-21")
+    CUELINKS_PUB_ID: Optional[str] = os.getenv("CUELINKS_PUB_ID", None)
+    EARNKARO_API_KEY: Optional[str] = os.getenv("EARNKARO_API_KEY", None)
+
+    class Config:
+        env_file = ".env"
+        extra = "allow"
 
 settings = Settings()

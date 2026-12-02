@@ -3,14 +3,8 @@
 @tailwind utilities;
 
 :root {
-  --background: #fafafa;
-  --foreground: #18181b;
-  --font-inter: Arial;
-}
-
-button:focus-visible, a:focus-visible, summary:focus-visible {
-  outline: 3px solid #059669;
-  outline-offset: 4px;
+  --background: #fdfaf8;
+  --foreground: #1c1917;
 }
 
 body {

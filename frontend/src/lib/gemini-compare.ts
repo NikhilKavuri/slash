@@ -73,8 +73,16 @@ async function callGeminiWithSearch(prompt: string, includeUrlContext: boolean):
     );
   }
 
-  const configuredModel = (process.env.GEMINI_MODEL || "gemini-flash-lite-latest").trim();
-  const candidateModels = Array.from(new Set([configuredModel, "gemini-flash-lite-latest", "gemini-2.5-flash"]));
+  const configuredModel = (process.env.GEMINI_MODEL || "gemini-3-flash-preview").trim();
+  const candidateModels = Array.from(
+    new Set([
+      configuredModel,
+      "gemini-3-flash-preview",
+      "gemini-3.5-flash",
+      "gemini-flash-lite-latest",
+      "gemini-2.5-flash",
+    ])
+  );
 
   let lastError: GeminiApiError | null = null;
 

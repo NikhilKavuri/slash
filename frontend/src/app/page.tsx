@@ -206,6 +206,19 @@ export default function HomePage() {
         },
         onComplete: (data) => {
           setIsLoading(false);
+          if (initialProduct && accumulatedOffers.length > 0) {
+            setResult({
+              product: initialProduct,
+              offers: accumulatedOffers,
+              best_offer: data.best_offer || accumulatedOffers[0],
+              fastest_offer: data.fastest_offer || accumulatedOffers.find(o => o.delivery_type === "instant") || null,
+              review_lens: data.review_lens || null,
+              price_history: [],
+              not_found: false,
+              cached: false,
+              processing_time_ms: data.processing_time_ms || 0,
+            });
+          }
           if (accumulatedOffers.length > 0) {
             confetti({
               particleCount: 75,

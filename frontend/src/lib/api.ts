@@ -96,7 +96,7 @@ export interface TrendingItem {
   image: string;
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://slash-backend-jl9j.onrender.com/api/v1";
+const API_BASE = "/api/v1";
 
 export async function compareProduct(queryOrUrl: string): Promise<CompareResult> {
   const res = await fetch(`${API_BASE}/compare`, {
@@ -119,7 +119,13 @@ export function compareProductStream(
     onStatus?: (status: { message: string; step?: string; store?: string }) => void;
     onProduct?: (product: NormalizedProduct) => void;
     onStoreOffer?: (offer: StoreOffer) => void;
-    onComplete?: (data: { best_offer?: StoreOffer | null; fastest_offer?: StoreOffer | null; total_offers: number }) => void;
+    onComplete?: (data: {
+      best_offer?: StoreOffer | null;
+      fastest_offer?: StoreOffer | null;
+      total_offers: number;
+      review_lens?: ReviewLensSummary | null;
+      processing_time_ms?: number;
+    }) => void;
     onError?: (err: any) => void;
   }
 ): () => void {

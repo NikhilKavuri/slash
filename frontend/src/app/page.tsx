@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { compareProduct, compareProductStream, CompareResult, getTrendingProducts, TrendingItem, StoreOffer, NormalizedProduct } from "@/lib/api";
+import { useState } from "react";
+import { compareProduct, compareProductStream, CompareResult, StoreOffer, NormalizedProduct } from "@/lib/api";
 import { formatINR } from "@/lib/utils";
 import { SearchBar } from "@/components/SearchBar";
 import { PriceTable } from "@/components/PriceTable";
@@ -11,7 +11,6 @@ import { SlashLogo } from "@/components/SlashLogo";
 import { ScannerLoader } from "@/components/ScannerLoader";
 import { ImageWithFallback } from "@/components/ImageWithFallback";
 import { Marquee } from "@/components/magicui/marquee";
-import { AnimatedList } from "@/components/magicui/animated-list";
 import { useSnackbar } from "@/components/Snackbar";
 import confetti from "canvas-confetti";
 import { motion, AnimatePresence } from "framer-motion";
@@ -22,134 +21,14 @@ import {
   RotateCcw,
   Tag,
   Flame,
-  LayoutGrid,
-  ListFilter,
-  ArrowRight,
   TrendingUp,
   Zap,
 } from "lucide-react";
-
-const UNISEX_TRENDING_ITEMS: TrendingItem[] = [
-  {
-    title: "NEWME White Polka Dot Tube Top",
-    brand: "NEWME",
-    category: "Fashion & Apparel",
-    culture_tag: "VIRAL AESTHETIC 🎀",
-    best_price: 799,
-    mrp: 999,
-    best_store: "NEWME",
-    fastest_store: "NEWME Direct",
-    savings: 200,
-    sample_query: "NEWME White Polka Dot Tube Top",
-    image: "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=500&q=80",
-  },
-  {
-    title: "GOBOULT Mustang Muscle Smart Watch (2.01\" Curved HD Display)",
-    brand: "Boult",
-    category: "Electronics & Wearables",
-    culture_tag: "TECH GRAIL ⚡",
-    best_price: 1499,
-    mrp: 4999,
-    best_store: "Amazon",
-    fastest_store: "Amazon Prime",
-    savings: 3500,
-    sample_query: "Boult Mustang Muscle Smart Watch",
-    image: "https://goboult.co.in/cdn/shop/files/Res_Artboard6_48e29684-c770-492d-a59c-ac94374c4a59.webp",
-  },
-  {
-    title: "Minimalist 10% Niacinamide Face Serum with Zinc (30ml)",
-    brand: "Minimalist",
-    category: "Skincare",
-    culture_tag: "SKINCARE SAVIOR 🧴",
-    best_price: 489,
-    mrp: 599,
-    best_store: "Tira",
-    fastest_store: "Zepto (10 mins)",
-    savings: 110,
-    sample_query: "Minimalist Niacinamide 10% Face Serum 30ml",
-    image: "https://images.unsplash.com/photo-1620916566398-39f1143ab7be?auto=format&fit=crop&w=500&q=80",
-  },
-  {
-    title: "Philips Series 1000 Cordless Beard Trimmer (BT1232/15)",
-    brand: "Philips",
-    category: "Grooming",
-    culture_tag: "CLEAN FADE ⚡",
-    best_price: 799,
-    mrp: 1195,
-    best_store: "Amazon",
-    fastest_store: "Flipkart Assured",
-    savings: 396,
-    sample_query: "Philips BT1232 15 Cordless Beard Trimmer",
-    image: "https://images.unsplash.com/photo-1621607512214-68297480165e?auto=format&fit=crop&w=500&q=80",
-  },
-  {
-    title: "MuscleBlaze Biozyme Performance Whey (1kg Rich Chocolate)",
-    brand: "MuscleBlaze",
-    category: "Fitness & Nutrition",
-    culture_tag: "GYM RAT GRAIL 🏋️",
-    best_price: 1899,
-    mrp: 2499,
-    best_store: "Amazon",
-    fastest_store: "Blinkit (12 mins)",
-    savings: 600,
-    sample_query: "MuscleBlaze Biozyme Performance Whey Protein 1kg",
-    image: "https://images.unsplash.com/photo-1579722821273-0f6c7d44362f?auto=format&fit=crop&w=500&q=80",
-  },
-  {
-    title: "Maybelline New York Lash Sensational Sky High Mascara",
-    brand: "Maybelline",
-    category: "Makeup",
-    culture_tag: "BADDIE VIBES 💅",
-    best_price: 629,
-    mrp: 799,
-    best_store: "Amazon",
-    fastest_store: "Tira Express",
-    savings: 170,
-    sample_query: "Maybelline Lash Sensational Sky High Mascara",
-    image: "https://images.unsplash.com/photo-1586495777744-4413f21062fa?auto=format&fit=crop&w=500&q=80",
-  },
-  {
-    title: "The Ordinary Niacinamide 10% + Zinc 1% (30ml)",
-    brand: "The Ordinary",
-    category: "Skincare",
-    culture_tag: "CULT CLASSIC 🧪",
-    best_price: 560,
-    mrp: 700,
-    best_store: "Nykaa",
-    fastest_store: "Tira Express",
-    savings: 140,
-    sample_query: "The Ordinary Niacinamide 10% Zinc 1% 30ml",
-    image: "https://images.unsplash.com/photo-1598440947619-2c35fc9aa908?auto=format&fit=crop&w=500&q=80",
-  },
-  {
-    title: "Cetaphil Gentle Skin Cleanser (125ml)",
-    brand: "Cetaphil",
-    category: "Skincare",
-    culture_tag: "DERM CHOICE 🩺",
-    best_price: 349,
-    mrp: 425,
-    best_store: "Tira",
-    fastest_store: "Amazon Prime",
-    savings: 76,
-    sample_query: "Cetaphil Gentle Skin Cleanser 125ml",
-    image: "https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=500&q=80",
-  },
-];
 
 export default function HomePage() {
   const [result, setResult] = useState<CompareResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [currentQuery, setCurrentQuery] = useState<string>("");
-  const [trendingViewMode, setTrendingViewMode] = useState<"columns" | "list">("columns");
-  const [trendingItems, setTrendingItems] = useState<TrendingItem[]>(UNISEX_TRENDING_ITEMS);
-
-  useEffect(() => {
-    getTrendingProducts().then((items) => {
-      if (items && items.length > 0) {
-        setTrendingItems(items);
-      }
-    });
-  }, []);
 
   const { showSuccessToast, showErrorToast } = useSnackbar();
 
@@ -185,7 +64,7 @@ export default function HomePage() {
         },
         onStoreOffer: (offer) => {
           hasReceivedLiveEvents = true;
-          accumulatedOffers = [...accumulatedOffers.filter(o => o.store_name !== offer.store_name), offer];
+          accumulatedOffers = [...accumulatedOffers.filter(o => o.store_url !== offer.store_url), offer];
           accumulatedOffers.sort((a, b) => (a.final_price || a.price) - (b.final_price || b.price));
           if (accumulatedOffers.length > 0) {
             accumulatedOffers[0].is_best_price = true;
@@ -524,239 +403,11 @@ export default function HomePage() {
         )}
       </AnimatePresence>
 
-      {/* 5. Rich Side-by-Side Laptop Layout: Trending Deals + Magic UI AnimatedList Activity */}
+      {/* 5. Landing Page Value Pillars (No misleading static deals — live search only) */}
       {!result && (
-        <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-10 w-full min-w-0">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start w-full min-w-0">
-            {/* Left 7 Columns: Trending Verified Slashes */}
-            <div className="lg:col-span-7 space-y-4 w-full min-w-0">
-              <div className="flex items-center justify-between pb-1 flex-wrap gap-2">
-                <div>
-                  <h2 className="text-lg sm:text-xl font-black text-zinc-950 flex items-center gap-2">
-                    <Flame className="w-5 h-5 text-emerald-600 fill-emerald-600" />
-                    <span>Viral Steals & Price Drops</span>
-                  </h2>
-                  <p className="text-xs text-zinc-500 mt-0.5 font-normal">
-                    Biggest price drops right now • Tap any card to compare live
-                  </p>
-                </div>
-
-                {/* MOBILE-ONLY COLUMN OR LIST TOGGLE */}
-                <div className="flex sm:hidden items-center p-0.5 rounded-xl bg-zinc-100 border border-zinc-200">
-                  <button
-                    onClick={() => setTrendingViewMode("columns")}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                      trendingViewMode === "columns"
-                        ? "bg-zinc-950 text-white shadow-xs"
-                        : "text-zinc-500 hover:text-zinc-900"
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>Grid</span>
-                  </button>
-                  <button
-                    onClick={() => setTrendingViewMode("list")}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                      trendingViewMode === "list"
-                        ? "bg-zinc-950 text-white shadow-xs"
-                        : "text-zinc-500 hover:text-zinc-900"
-                    }`}
-                  >
-                    <ListFilter className="w-3.5 h-3.5" />
-                    <span>List</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* MOBILE LIST VIEW for Trending Products */}
-              {trendingViewMode === "list" && (
-                <div className="flex flex-col gap-2.5 sm:hidden w-full min-w-0">
-                  {trendingItems.map((item, idx) => (
-                    <motion.div
-                      key={item.title}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: idx * 0.05 }}
-                      whileTap={{ scale: 0.98 }}
-                      onClick={() => handleSearch(item.sample_query)}
-                      className="p-3 rounded-2xl bg-white border border-zinc-200 hover:border-zinc-300 shadow-xs flex items-center gap-3 cursor-pointer w-full min-w-0"
-                    >
-                      <div className="w-16 h-16 rounded-xl bg-zinc-100 overflow-hidden relative shrink-0">
-                        <ImageWithFallback
-                          src={item.image}
-                          alt={item.title}
-                          category={item.category}
-                          brand={item.brand}
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute bottom-0 inset-x-0 bg-emerald-600 text-white text-[9px] font-black text-center py-0.5">
-                          -₹{item.savings} W
-                        </div>
-                      </div>
-
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-cursive text-emerald-600 text-base font-bold leading-none">
-                            {item.brand}
-                          </span>
-                          <span className="text-[9px] font-black uppercase tracking-wider bg-zinc-100 text-zinc-700 px-1.5 py-0.2 rounded">
-                            {item.culture_tag || (item as any).cultureTag || "VIRAL DEAL 🔥"}
-                          </span>
-                        </div>
-                        <h3 className="font-bold text-xs text-zinc-950 line-clamp-1 leading-snug">
-                          {item.title}
-                        </h3>
-                        <div className="flex items-baseline gap-2 pt-0.5">
-                          <span className="text-sm font-black text-zinc-950">
-                            {formatINR(item.best_price)}
-                          </span>
-                          <span className="text-[10px] text-zinc-400 line-through">
-                            {formatINR(item.mrp)}
-                          </span>
-                          <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded ml-auto">
-                            on {item.best_store}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="shrink-0 text-zinc-400 pl-1">
-                        <ArrowRight className="w-4 h-4" />
-                      </div>
-                    </motion.div>
-                  ))}
-                </div>
-              )}
-
-              {/* DESKTOP (Always Grid) / MOBILE GRID (When "columns" selected) */}
-              <div
-                className={`gap-3.5 w-full min-w-0 ${
-                  trendingViewMode === "list"
-                    ? "hidden sm:grid sm:grid-cols-2"
-                    : "grid grid-cols-1 sm:grid-cols-2"
-                }`}
-              >
-                {trendingItems.map((item, idx) => (
-                  <motion.div
-                    key={item.title}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: idx * 0.06 }}
-                    whileHover={{ y: -4, scale: 1.01 }}
-                    onClick={() => handleSearch(item.sample_query)}
-                    className="group p-3.5 rounded-2xl bg-white border border-zinc-200 hover:border-zinc-400 hover:shadow-xl transition-all duration-200 cursor-pointer flex flex-col justify-between min-w-0 overflow-hidden"
-                  >
-                    <div className="aspect-[4/3] w-full rounded-xl bg-zinc-100 overflow-hidden mb-3 relative">
-                      <ImageWithFallback
-                        src={item.image}
-                        alt={item.title}
-                        category={item.category}
-                        brand={item.brand}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                      <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full text-[10px] font-black bg-zinc-950 text-white shadow-md flex items-center gap-1">
-                        <span className="text-emerald-400 font-bold">Save ₹{item.savings}</span>
-                        <span>(W)</span>
-                      </div>
-                      <div className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-white/95 text-zinc-900 backdrop-blur-xs shadow-xs">
-                        {item.culture_tag || (item as any).cultureTag || "VIRAL DEAL 🔥"}
-                      </div>
-                    </div>
-
-                    <div className="min-w-0">
-                      {/* COOL CURSIVE BRAND BADGE */}
-                      <div className="flex items-center gap-1.5 mb-0.5">
-                        <span className="font-cursive text-emerald-600 text-xl font-bold tracking-wide">
-                          {item.brand}
-                        </span>
-                      </div>
-
-                      {/* High-Readability Product Title */}
-                      <h3 className="font-bold text-xs sm:text-sm text-zinc-950 line-clamp-2 leading-snug group-hover:text-emerald-600 transition-colors">
-                        {item.title}
-                      </h3>
-
-                      <div className="mt-3 pt-2.5 border-t border-zinc-100 flex items-baseline justify-between">
-                        <div>
-                          <span className="text-lg font-black text-zinc-950">
-                            {formatINR(item.best_price)}
-                          </span>
-                          <span className="text-xs text-zinc-400 line-through ml-1.5 font-normal">
-                            {formatINR(item.mrp)}
-                          </span>
-                        </div>
-                        <span className="text-[11px] font-black text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-lg">
-                          on {item.best_store}
-                        </span>
-                      </div>
-                    </div>
-                  </motion.div>
-                ))}
-              </div>
-            </div>
-
-            {/* Right 5 Columns: Magic UI AnimatedList Activity Feed */}
-            <div className="lg:col-span-5 p-5 rounded-2xl bg-white border border-zinc-200 shadow-xs space-y-3.5 w-full min-w-0">
-              <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
-                <div className="flex items-center gap-2">
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-                  </span>
-                  <h3 className="font-black text-zinc-950 text-sm">
-                    Live Drops Happening Right Now
-                  </h3>
-                </div>
-                <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider">Live Feed</span>
-              </div>
-
-              <AnimatedList delay={1400} className="w-full">
-                {trendingItems.map((item, idx) => {
-                  const times = ["Just now", "2m ago", "4m ago", "6m ago", "9m ago", "12m ago", "15m ago", "18m ago"];
-                  const icons = ["🎀", "⚡", "🧴", "✂️", "🏋️", "💅", "🧪", "🩺"];
-                  const colors = ["#EC4899", "#F59E0B", "#3B82F6", "#F59E0B", "#10B981", "#EC4899", "#8B5CF6", "#10B981"];
-                  const icon = icons[idx % icons.length];
-                  const color = colors[idx % colors.length];
-                  const time = times[idx % times.length];
-
-                  return (
-                    <figure
-                      key={item.title}
-                      onClick={() => handleSearch(item.sample_query)}
-                      className="relative w-full cursor-pointer overflow-hidden rounded-xl p-3 transition-all duration-200 hover:bg-emerald-50/50 hover:border-emerald-300 hover:shadow-md bg-zinc-50 border border-zinc-200/80 shadow-xs flex items-center gap-3 active:scale-[0.98] group"
-                    >
-                      <div
-                        className="flex size-9 items-center justify-center rounded-xl font-bold text-base shrink-0 group-hover:scale-110 transition-transform"
-                        style={{ backgroundColor: `${color}15`, color }}
-                      >
-                        {icon}
-                      </div>
-                      <div className="flex flex-col overflow-hidden text-left w-full min-w-0">
-                        <figcaption className="flex flex-row items-center justify-between text-xs font-black text-zinc-900">
-                          <span className="truncate group-hover:text-emerald-700 transition-colors">
-                            {item.title}
-                          </span>
-                          <span className="text-[10px] text-zinc-400 font-normal shrink-0 ml-1">
-                            {time}
-                          </span>
-                        </figcaption>
-                        <div className="flex items-center justify-between gap-1 mt-0.5">
-                          <p className="text-[11px] font-semibold text-emerald-700 truncate">
-                            Slashed from ₹{item.mrp} to ₹{item.best_price} on {item.best_store} (Saved ₹{item.savings}! 🔥)
-                          </p>
-                          <span className="text-[9px] font-black text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded shrink-0 opacity-80 group-hover:opacity-100 flex items-center gap-0.5">
-                            View Deal ↗
-                          </span>
-                        </div>
-                      </div>
-                    </figure>
-                  );
-                })}
-              </AnimatedList>
-            </div>
-          </div>
-
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-8 w-full min-w-0">
           {/* 3 Core Gen-Z Value Pillars */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-8 border-t border-zinc-200 w-full min-w-0">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 w-full min-w-0">
             <div className="p-5 rounded-2xl bg-white border border-zinc-200 space-y-2 shadow-xs">
               <div className="w-10 h-10 rounded-xl bg-zinc-950 text-white flex items-center justify-center text-lg">
                 💅

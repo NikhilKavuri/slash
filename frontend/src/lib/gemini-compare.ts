@@ -386,6 +386,23 @@ function findDirectOrganicUrlForStore(
   return undefined;
 }
 
+function normalizeStoreDisplayName(rawStore: string): string {
+  const s = rawStore.trim();
+  const lower = s.toLowerCase();
+  if (lower === "amazon.in" || lower === "amazon india" || lower === "amazon") return "Amazon";
+  if (lower === "flipkart.com" || lower === "flipkart") return "Flipkart";
+  if (lower === "croma.com" || lower === "croma") return "Croma";
+  if (lower === "reliancedigital.in" || lower === "reliance digital") return "Reliance Digital";
+  if (lower === "tatacliq.com" || lower === "tata cliq") return "Tata CLiQ";
+  if (lower === "vijaysales.com" || lower === "vijay sales") return "Vijay Sales";
+  if (lower === "myntra.com" || lower === "myntra") return "Myntra";
+  if (lower === "nykaa.com" || lower === "nykaa") return "Nykaa";
+  if (lower === "ajio.com" || lower === "ajio") return "Ajio";
+  if (lower === "zepto" || lower === "zeptonow.com") return "Zepto";
+  if (lower === "blinkit" || lower === "blinkit.com") return "Blinkit";
+  return s;
+}
+
 function buildResultFromSerperFallback(
   serper: SerperContextData,
   cleanInput: string,
@@ -399,7 +416,8 @@ function buildResultFromSerperFallback(
   const isHighTicketTech = /\b(iphone|macbook|ipad|laptop|television|smart tv|playstation|ps5)\b/i.test(serper.searchQuery);
   const minValidPrice = isHighTicketTech && !queryIsAccessory ? 10000 : 100;
 
-  const seenStores = new Set<string>();
+  const seenOfferKeys = new Set<string>();
+  const storeCounts = new Map<string, number>();
   const offers: StoreOffer[] = [];
   let thumb: string | undefined;
 
@@ -407,22 +425,26 @@ function buildResultFromSerperFallback(
     if (!item.price_inr || item.price_inr < minValidPrice) continue;
     if (!queryIsAccessory && accessoryRe.test(item.title)) continue;
 
-    const storeKey = item.store.toLowerCase();
-    if (seenStores.has(storeKey)) continue;
+    const displayStore = normalizeStoreDisplayName(item.store);
+    const storeKey = displayStore.toLowerCase();
+    const countForStore = storeCounts.get(storeKey) || 0;
+    if (countForStore >= 4) continue;
 
-    const directOrganic = findDirectOrganicUrlForStore(item.store, serper.organicItems);
+    const directOrganic = findDirectOrganicUrlForStore(displayStore, serper.organicItems);
     let storeUrl =
-      isUrl && sourceStore && storeKey.includes(sourceStore.toLowerCase())
+      isUrl && sourceStore && storeKey.includes(sourceStore.toLowerCase()) && countForStore === 0
         ? cleanInput
-        : directOrganic || item.url;
+        : item.url || directOrganic || "";
 
     if (!storeUrl || !storeUrl.startsWith("http")) continue;
     if (isSearchPageUrl(storeUrl) && !directOrganic) {
-      // If Serper returned a google.com/search link, keep only if it's a shopping link; otherwise skip
       if (!storeUrl.includes("google.")) continue;
     }
 
-    seenStores.add(storeKey);
+    const offerKey = `${storeKey}::${storeUrl}::${item.price_inr}`;
+    if (seenOfferKeys.has(offerKey)) continue;
+    seenOfferKeys.add(offerKey);
+    storeCounts.set(storeKey, countForStore + 1);
 
     if (!thumb && typeof item.image_url === "string" && item.image_url.startsWith("http")) {
       thumb = item.image_url;
@@ -433,8 +455,8 @@ function buildResultFromSerperFallback(
     const isInstant = /min|instant|express/i.test(item.delivery || "");
 
     offers.push({
-      store_name: item.store,
-      seller_name: `${item.store} Verified Seller`,
+      store_name: displayStore,
+      seller_name: item.title ? item.title.slice(0, 64) : `${displayStore} Verified Seller`,
       authenticity_badge: "Verified Store Listing",
       price: item.price_inr,
       mrp,
@@ -443,7 +465,7 @@ function buildResultFromSerperFallback(
       rating: Number(item.rating) || 4.5,
       review_count: Number(item.review_count) || 450,
       store_url: storeUrl,
-      affiliate_url: wrapAffiliateLink(item.store, storeUrl),
+      affiliate_url: wrapAffiliateLink(displayStore, storeUrl),
       delivery_badge: item.delivery || (isInstant ? "Instant Delivery" : "Standard Delivery"),
       delivery_type: isInstant ? "instant" : "standard",
       coupon_discount: 0,
@@ -462,19 +484,25 @@ function buildResultFromSerperFallback(
   for (const org of serper.organicItems) {
     if (!org.price_inr || org.price_inr < minValidPrice || !org.url || isSearchPageUrl(org.url)) continue;
     if (!queryIsAccessory && accessoryRe.test(org.title)) continue;
-    const storeName = detectSourceStoreFromUrl(org.url);
-    if (!storeName) continue;
-    const storeKey = storeName.toLowerCase();
-    if (seenStores.has(storeKey)) continue;
-    seenStores.add(storeKey);
+    const rawStore = detectSourceStoreFromUrl(org.url);
+    if (!rawStore) continue;
+    const displayStore = normalizeStoreDisplayName(rawStore);
+    const storeKey = displayStore.toLowerCase();
+    const countForStore = storeCounts.get(storeKey) || 0;
+    if (countForStore >= 4) continue;
 
-    const storeUrl = isUrl && sourceStore && storeKey === sourceStore.toLowerCase() ? cleanInput : org.url;
+    const storeUrl = isUrl && sourceStore && storeKey === sourceStore.toLowerCase() && countForStore === 0 ? cleanInput : org.url;
+    const offerKey = `${storeKey}::${storeUrl}::${org.price_inr}`;
+    if (seenOfferKeys.has(offerKey)) continue;
+    seenOfferKeys.add(offerKey);
+    storeCounts.set(storeKey, countForStore + 1);
+
     const mrp = Math.round(org.price_inr * 1.12);
     const disc = Math.round(((mrp - org.price_inr) / mrp) * 100);
 
     offers.push({
-      store_name: storeName,
-      seller_name: `${storeName} Verified Seller`,
+      store_name: displayStore,
+      seller_name: org.title ? org.title.slice(0, 64) : `${displayStore} Verified Seller`,
       authenticity_badge: "Verified Store Listing",
       price: org.price_inr,
       mrp,
@@ -483,7 +511,7 @@ function buildResultFromSerperFallback(
       rating: Number(org.rating) || 4.4,
       review_count: Number(org.review_count) || 350,
       store_url: storeUrl,
-      affiliate_url: wrapAffiliateLink(storeName, storeUrl),
+      affiliate_url: wrapAffiliateLink(displayStore, storeUrl),
       delivery_badge: "Standard Delivery",
       delivery_type: "standard",
       coupon_discount: 0,
